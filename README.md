@@ -13,6 +13,12 @@ The project has two parts:
 
 Both run as separate containers in one ECS task on an EC2 instance. The infrastructure is defined in Terraform. An ALB is the public entry point, forwarding requests to the service task and health-checking /healthy.
 
+## Architecture
+
+[![System architecture](docs/images/architecture.svg)](docs/images/architecture.svg)
+
+*Click the diagram to view it at full size.*
+
 ## Pipeline
 
 - **Pull request into `main`:** runs Python tests and checks Terraform formatting and configuration validity for both runtime and bootstrap.
