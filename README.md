@@ -9,7 +9,7 @@ The project has two parts:
 - **Service:** a FastAPI app with endpoints that simulate healthy, failing, slow, and flaky behavior.
 - **Monitor:** a Python script that checks the service's health endpoint on an interval and records the status and latency of each check.
 
-Both run as separate containers in one ECS task on an EC2 instance. The infrastructure is defined in Terraform. An ALB is the public entry point, forwarding requests to the service task and health-checking /healthy.
+Both run as separate containers in one ECS task on an EC2 instance. The infrastructure is defined in Terraform. An Application Load Balancer (ALB) serves as the public entry point, forwards requests to the FastAPI service, and performs health checks against `/healthy`.
 
 ## Architecture
 
@@ -17,31 +17,50 @@ Both run as separate containers in one ECS task on an EC2 instance. The infrastr
 
 *Click the diagram to view it at full size.*
 
-## Pipeline
+## CI/CD Pipeline
 
-- **Pull request into `main`:** runs Python tests and checks Terraform formatting and configuration validity for both runtime and bootstrap.
-- **Merge to `main`:** runs tests, builds and pushes SHA-tagged images to ECR, then deploys to the `dev` environment. The deploy job registers a new ECS task definition with the new images, updates the service, and waits for it to stabilize.
-- **Automatic rollback:** the ECS service has the deployment circuit breaker enabled. If new tasks keep failing, ECS rolls back to the last good revision.
-- GitHub Actions authenticates to AWS with OIDC, so no long-lived access keys are stored.
-- `main` is protected: changes require a pull request and a passing `tests` check.
-- **Smoke Test:** after a successful deploy, the `smoke-test` job looks up the ALB's address, requests /healthy from the GitHub runner, and requires a 200 with the expected body response. A failed test does not roll back the release.
+- **Pull requests:** Run Python tests and validate Terraform formatting and configuration for both bootstrap and runtime infrastructure.
+- **Build and push:** Merges to `main` trigger Docker image builds. Images are tagged with the commit SHA and pushed to Amazon ECR.
+- **Deployment:** GitHub Actions registers a new ECS task definition revision, updates the ECS service, and waits for deployment stability.
+- **Automatic rollback:** The ECS deployment circuit breaker restores the last successful deployment if the new deployment fails.
+- **Smoke testing:** After deployment, GitHub Actions requests `/healthy` through the ALB and verifies the HTTP status and response body. A failed smoke test does not trigger rollback.
+- **Authentication:** GitHub Actions authenticates to AWS using OIDC without storing long-lived AWS credentials.
+- **Branch protection:** Changes to `main` require a pull request and a passing `tests` check.
 
-## Proof
+## Monitoring and Alerting
 
-- [Successful merge-to-deploy run](https://github.com/eddie-cleary/devops-reliability-platform/actions/runs/38459962322): tests, build, push, and ECS deploy, with no manual steps [Screenshot](docs/images/ecs-deployment.png)
-- [Deliberately broken release results in automated rollback](https://github.com/eddie-cleary/devops-reliability-platform/actions/runs/38602956975): the circuit breaker stopped after three failed tasks and restored the previous revision. The pipeline run reported the failed deploy. [Screenshot](docs/images/ecs-rollback.png)
-- [Automated smoke test passes after a deploy](https://github.com/eddie-cleary/devops-reliability-platform/actions/runs/39294723616): After the deploy, the automated smoke-test job requests the /healthy endpoint from outside of AWS and requires a specific response. [Screenshot](docs/images/smoke-test-pass.png)
-- [Automated smoke test catches a bad release](https://github.com/eddie-cleary/devops-reliability-platform/actions/runs/39299865959): A release that returns a bad response was properly detected with a failed smoke-test. The failed response was simulated by changing the response body to simulate a bad deploy. [Screenshot](docs/images/smoke-test-fail.png)
+- **Application monitoring:** A Python monitor periodically checks the FastAPI health endpoint and records response status and latency in SQLite.
+- **Centralized logging:** Both containers send logs to Amazon CloudWatch Logs.
+- **Infrastructure monitoring:** A CloudWatch alarm monitors the ECS service's `RunningTaskCount` metric and enters ALARM when the running task count drops below one.
+- **Notifications:** Amazon SNS sends email notifications when the alarm enters ALARM or returns to OK.
 
-The dev stack is torn down when not in use to lower cost, so it's expected for the `deploy` job on `main` to fail unless the infrastructure is up and running.
+## Evidence/Reproduction
 
-## Tech
+| Scenario | Expected and observed outcome | Evidence |
+|---|---|---|
+| Successful deployment | Images built, pushed, and deployed to ECS | [Workflow](https://github.com/eddie-cleary/devops-reliability-platform/actions/runs/38459962322) · [Screenshot](docs/images/ecs-deployment.png) |
+| Failed deployment | ECS automatically restored the previous working revision | [Workflow](https://github.com/eddie-cleary/devops-reliability-platform/actions/runs/38602956975) · [Screenshot](docs/images/ecs-rollback.png) |
+| Successful smoke test | Health endpoint returned the expected status and response body | [Workflow](https://github.com/eddie-cleary/devops-reliability-platform/actions/runs/39294723616) · [Screenshot](docs/images/smoke-test-pass.png) |
+| Failed smoke test | An intentionally incorrect response body was detected | [Workflow](https://github.com/eddie-cleary/devops-reliability-platform/actions/runs/39299865959) · [Screenshot](docs/images/smoke-test-fail.png) |
+| Simulated outage | Scaling ECS to zero triggered a CloudWatch alarm and SNS email notification | [Runbook](docs/runbook.md) |
+| Service recovery | Restoring the desired task count returned the alarm to OK and triggered a recovery email | [Runbook](docs/runbook.md) |
 
-- AWS (ALB, ECS on EC2, ECR, CloudWatch, SNS)
-- Terraform
-- GitHub Actions
-- Docker
-- Python (FastAPI, pytest)
+> **Environment availability:** The development infrastructure is torn down when idle to minimize AWS costs. Deployment jobs may fail while the environment is offline.
+
+
+## Technology Stack
+
+| Category | Technologies |
+|---|---|
+| Application | Python, FastAPI |
+| Monitoring | Python, SQLite, CloudWatch, SNS |
+| Containerization | Docker, Amazon ECR |
+| Compute | Amazon ECS, EC2 |
+| Networking | VPC, Application Load Balancer |
+| Infrastructure as Code | Terraform |
+| CI/CD | GitHub Actions |
+| Testing | pytest, HTTP smoke tests |
+| Authentication | AWS IAM, OIDC |
 
 ## Local setup and tests
 
