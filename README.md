@@ -1,8 +1,6 @@
 # DevOps Reliability Platform
 
-A small monitored web service deployed to AWS through a CI/CD pipeline. I'm building it to practice shipping, running, monitoring, and fixing a real service end to end.
-
-**Status:** Work in progress. Automated deploys to AWS ECS work in dev, and a deliberately broken release rolls back on its own.
+A containerized FastAPI service deployed to AWS ECS through an automated CI/CD pipeline. The project demonstrates infrastructure as code, automated testing, container deployment, rollback, health monitoring, and outage alerting.
 
 ## Overview
 
